@@ -1,6 +1,7 @@
 """Exercise the marked-window picker without touching the live tmux server."""
 import os
 from pathlib import Path
+import shutil
 import subprocess
 import tempfile
 import unittest
@@ -56,14 +57,14 @@ if [ "$call" -lt 3 ]; then printf '\\nright\\n'; else printf '\\n\\n%%4\\tDemo:4
             self.assertNotIn("● Running", (root / "items3").read_text())
             self.assertNotIn("Hidden", (root / "items1").read_text())
             self.assertNotIn("Hidden", (root / "items3").read_text())
-            self.assertRegex((root / "args3").read_text(), r"4\s+2\s+1\s+1\s+1")
+            self.assertRegex((root / "args3").read_text(), r"4\s+2\s+1\s+1\s+1\s+3")
 
     def test_failure_group_wraps_without_changing_exact_pane_target(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             (root / "tmux").write_text("""#!/bin/sh
 case "$1" in
-  list-windows) printf '%%7\\tDemo:7 ! Error\\t! Error\\terror\\n%%8\\tDemo:8 ○ Idle\\t○ Idle\\tidle\\n' ;;
+  list-windows) printf '%%7\\tDemo:7 ! Error\\t! Error\\terror\\n%%8\\tDemo:8 ○ Idle\\t○ Idle\\tidle\\n%%9\\tDemo:9 ● Hidden\\t● Hidden\\texcluded\\n' ;;
   switch-client) printf '%s\\n' "$3" > "$ROOT/selected" ;;
   *) exit 1 ;;
 esac
@@ -86,11 +87,99 @@ esac
             env = {**os.environ, "PATH": f"{root}:{os.environ['PATH']}", "ROOT": str(root)}
             result = subprocess.run(["sh", str(PICKER)], env=env, capture_output=True, text=True, timeout=5)
             self.assertEqual(result.returncode, 0, result.stderr)
-            self.assertIn("[○]", (root / "args2").read_text())
-            self.assertIn("○ Idle", (root / "items2").read_text())
+            for call in (1, 2, 3):
+                args = (root / f"args{call}").read_text().splitlines()
+                header = args[args.index("--header") + 1:args.index("--prompt")]
+                self.assertEqual(header[0].split(), ["1", "1", "1"])
+                for marker in ("●", "?", "✓"):
+                    self.assertNotIn(marker, header[1])
+            self.assertIn("[◇ Unlisted]", (root / "args2").read_text())
+            self.assertIn("Demo:9 ◇ Hidden", (root / "items2").read_text())
+            self.assertNotIn("● Hidden", (root / "items2").read_text())
             self.assertIn("[!]", (root / "args3").read_text())
             self.assertIn("retained query", (root / "args3").read_text())
             self.assertEqual((root / "selected").read_text(), "%7\n")
+
+    def test_sparse_groups_skip_empty_categories_and_refresh(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / "tmux").write_text("""#!/bin/sh
+case "$1" in
+  list-windows)
+    if [ ! -f "$ROOT/calls" ]; then
+      printf '%%1\\tDemo:1 ● Running\\t● Running\\trunning\\n'
+    fi
+    printf '%%2\\tDemo:2 ✓ Done\\t✓ Done\\tdone\\n%%3\\tDemo:3 ○ Idle\\t○ Idle\\tidle\\n' ;;
+  switch-client) printf '%s\\n' "$3" > "$ROOT/selected" ;;
+  *) exit 1 ;;
+esac
+""")
+            (root / "fzf").write_text("""#!/bin/sh
+call=0
+[ ! -f "$ROOT/calls" ] || read -r call < "$ROOT/calls"
+call=$((call + 1)); printf '%s\\n' "$call" > "$ROOT/calls"
+printf '%s\\n' "$@" > "$ROOT/args$call"
+cat > "$ROOT/items$call"
+case "$call" in
+  1) printf '\\nleft\\n' ;;
+  2) printf '\\nright\\n' ;;
+  3) printf '\\n\\n%%2\\tDemo:2 ✓ Done\\n' ;;
+  *) exit 1 ;;
+esac
+""")
+            for name in ["tmux", "fzf"]:
+                (root / name).chmod(0o755)
+            env = {**os.environ, "PATH": f"{root}:{os.environ['PATH']}", "ROOT": str(root)}
+            result = subprocess.run(["sh", str(PICKER)], env=env, capture_output=True, text=True, timeout=5)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            for call, marker, count in [(1, "●", 3), (2, "○", 2), (3, "✓", 2)]:
+                args = (root / f"args{call}").read_text().splitlines()
+                header = args[args.index("--header") + 1:args.index("--prompt")]
+                self.assertEqual(header[0].split(), ["1"] * count)
+                self.assertIn(f"[{marker}]", header[1])
+                self.assertNotIn("!", header[1])
+                self.assertNotIn("?", header[1])
+                self.assertTrue((root / f"items{call}").read_text())
+            self.assertEqual((root / "selected").read_text(), "%2\n")
+
+    def test_real_fzf_matches_fuzzy_title_without_status_symbol(self):
+        fzf = shutil.which("fzf")
+        self.assertIsNotNone(fzf, "fzf must be installed to verify picker search")
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / "tmux").write_text("#!/bin/sh\nprintf '%%1\\tDemo:1 ● Running\\t● Running\\trunning\\n'\n")
+            (root / "fzf").write_text("""#!/bin/sh
+printf '%s\\0' "$@" > "$ROOT/args"
+cat > "$ROOT/items"
+exit 130
+""")
+            for name in ["tmux", "fzf"]:
+                (root / name).chmod(0o755)
+            env = {**os.environ, "PATH": f"{root}:{os.environ['PATH']}", "ROOT": str(root),
+                   "FZF_DEFAULT_OPTS": "", "FZF_DEFAULT_OPTS_FILE": ""}
+            result = subprocess.run(["sh", str(PICKER)], env=env, capture_output=True, text=True, timeout=5)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            args = (root / "args").read_text().rstrip("\0").split("\0")
+            for query in ["Running", "rng", "%1"]:
+                with self.subTest(query=query):
+                    result = subprocess.run(
+                        [fzf, *args, "--filter", query], input=(root / "items").read_text(),
+                        env=env, capture_output=True, text=True, timeout=5)
+                    self.assertEqual(result.returncode, 1 if query == "%1" else 0, result.stderr)
+                    if query != "%1":
+                        self.assertIn("%1\tDemo:1 ● Running", result.stdout)
+
+    def test_no_marked_windows_exits_without_opening_fzf(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / "tmux").write_text("#!/bin/sh\nprintf '%%1\\tDemo:1 Shell\\tShell\\tnone\\n'\n")
+            (root / "fzf").write_text("#!/bin/sh\ntouch \"$ROOT/fzf-called\"\nexit 1\n")
+            for name in ["tmux", "fzf"]:
+                (root / name).chmod(0o755)
+            env = {**os.environ, "PATH": f"{root}:{os.environ['PATH']}", "ROOT": str(root)}
+            result = subprocess.run(["sh", str(PICKER)], env=env, capture_output=True, text=True, timeout=5)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertFalse((root / "fzf-called").exists())
 
 
 if __name__ == "__main__":
