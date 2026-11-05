@@ -30,7 +30,7 @@ call=$((call + 1))
 printf '%s\\n' "$call" > "$PICKER_CALLS"
 printf '%s\\n' "$@" > "$PICKER_ROOT/args$call"
 cat > "$PICKER_ROOT/items$call"
-if [ "$call" -lt 3 ]; then printf '\\nright\\n'; else printf '\\n\\n%%4\\tDemo:4 ? Review\\n'; fi
+if [ "$call" -lt 4 ]; then printf '\\nright\\n'; else printf '\\n\\n%%1\\tDemo:1 ● Running\\n'; fi
 """)
             tmux.chmod(0o755)
             fzf.chmod(0o755)
@@ -39,8 +39,8 @@ if [ "$call" -lt 3 ]; then printf '\\nright\\n'; else printf '\\n\\n%%4\\tDemo:4
                    "PICKER_SELECTION": str(root / "selection")}
             result = subprocess.run(["sh", str(PICKER)], env=env, capture_output=True, text=True, timeout=5)
             self.assertEqual(result.returncode, 0, result.stderr)
-            self.assertEqual((root / "selection").read_text(), "%4\n")
-            self.assertIn("[?]", (root / "args3").read_text())
+            self.assertEqual((root / "selection").read_text(), "%1\n")
+            self.assertIn("[?]", (root / "args2").read_text())
             self.assertIn("[!]", (root / "args1").read_text())
             self.assertIn("--ansi", (root / "args1").read_text())
             first = (root / "items1").read_text()
@@ -50,14 +50,14 @@ if [ "$call" -lt 3 ]; then printf '\\nright\\n'; else printf '\\n\\n%%4\\tDemo:4
             self.assertIn("Demo:13 ! Failed", first)
             self.assertNotIn("Stale", first)
             self.assertNotIn("Shell", first)
-            self.assertIn("! Stale", (root / "items2").read_text())
-            self.assertNotIn("Error", (root / "items2").read_text())
+            self.assertIn("! Stale", (root / "items4").read_text())
+            self.assertNotIn("Error", (root / "items4").read_text())
 
-            self.assertIn("? Review", (root / "items3").read_text())
+            self.assertIn("? Review", (root / "items2").read_text())
             self.assertNotIn("● Running", (root / "items3").read_text())
             self.assertNotIn("Hidden", (root / "items1").read_text())
             self.assertNotIn("Hidden", (root / "items3").read_text())
-            self.assertRegex((root / "args3").read_text(), r"4\s+2\s+1\s+1\s+1\s+3")
+            self.assertRegex((root / "args3").read_text(), r"4\s+1\s+1\s+2\s+1\s+3")
 
     def test_failure_group_wraps_without_changing_exact_pane_target(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -121,8 +121,8 @@ call=$((call + 1)); printf '%s\\n' "$call" > "$ROOT/calls"
 printf '%s\\n' "$@" > "$ROOT/args$call"
 cat > "$ROOT/items$call"
 case "$call" in
-  1) printf '\\nleft\\n' ;;
-  2) printf '\\nright\\n' ;;
+  1) printf '\\nright\\n' ;;
+  2) printf '\\nleft\\n' ;;
   3) printf '\\n\\n%%2\\tDemo:2 ✓ Done\\n' ;;
   *) exit 1 ;;
 esac
@@ -132,7 +132,7 @@ esac
             env = {**os.environ, "PATH": f"{root}:{os.environ['PATH']}", "ROOT": str(root)}
             result = subprocess.run(["sh", str(PICKER)], env=env, capture_output=True, text=True, timeout=5)
             self.assertEqual(result.returncode, 0, result.stderr)
-            for call, marker, count in [(1, "●", 3), (2, "○", 2), (3, "✓", 2)]:
+            for call, marker, count in [(1, "✓", 3), (2, "○", 2), (3, "✓", 2)]:
                 args = (root / f"args{call}").read_text().splitlines()
                 header = args[args.index("--header") + 1:args.index("--prompt")]
                 self.assertEqual(header[0].split(), ["1"] * count)
@@ -168,6 +168,39 @@ exit 130
                     self.assertEqual(result.returncode, 1 if query == "%1" else 0, result.stderr)
                     if query != "%1":
                         self.assertIn("%1\tDemo:1 ● Running", result.stdout)
+
+    def test_later_between_working_and_idle_with_bluegray_color(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / "tmux").write_text("""#!/bin/sh
+case "$1" in
+ list-windows) printf '%%1\\tDemo:1 ● Work\\t● Work\\trunning\\n%%2\\tDemo:2 ◷ Later\\t◷ Later\\tlater\\n%%3\\tDemo:3 ○ Idle\\t○ Idle\\tidle\\n%%4\\tDemo:4 ◷ Failed\\t◷ Failed\\terror\\n%%5\\tDemo:5 ◷ Hidden\\t◷ Hidden\\texcluded\\n' ;;
+ switch-client) printf '%s\\n' "$3" > "$ROOT/selected" ;;
+ *) exit 1 ;;
+esac
+""")
+            (root / "fzf").write_text("""#!/bin/sh
+call=0
+[ ! -f "$ROOT/calls" ] || read -r call < "$ROOT/calls"
+call=$((call + 1)); printf '%s\\n' "$call" > "$ROOT/calls"
+printf '%s\\n' "$@" > "$ROOT/args$call"
+cat > "$ROOT/items$call"
+if [ "$call" -lt 4 ]; then printf 'retained\\nright\\n'; else printf 'retained\\n\\n%%3\\tDemo:3 ○ Idle\\n'; fi
+""")
+            for name in ["tmux", "fzf"]:
+                (root / name).chmod(0o755)
+            env = {**os.environ, "PATH": f"{root}:{os.environ['PATH']}", "ROOT": str(root)}
+            result = subprocess.run(["sh", str(PICKER)], env=env, capture_output=True, text=True, timeout=5)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            for call, marker in [(1, "!"), (2, "●"), (3, "◷"), (4, "○")]:
+                self.assertIn(f"[{marker}]", (root / f"args{call}").read_text())
+            later = (root / "items3").read_text()
+            self.assertIn("\x1b[38;2;156;175;192mDemo:2 ◷ Later\x1b[0m", later)
+            self.assertNotIn("Failed", later)
+            self.assertNotIn("Hidden", later)
+            self.assertIn("Demo:4 ! Failed", (root / "items1").read_text())
+            self.assertIn("retained", (root / "args4").read_text())
+            self.assertEqual((root / "selected").read_text(), "%3\n")
 
     def test_no_marked_windows_exits_without_opening_fzf(self):
         with tempfile.TemporaryDirectory() as directory:
