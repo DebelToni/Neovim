@@ -91,31 +91,67 @@ vim.api.nvim_set_keymap(
 
 -- compile c file
 local function compile_c()
-	local filename = vim.fn.expand("%:t") -- with extension
-	-- local basename = vim.fn.expand("%:r")
-	local basename = filename:match("(.+)%..+")
-
-	local first_line = vim.api.nvim_buf_get_lines(vim.api.nvim_get_current_buf(), 0, 1, 0)[1]
-
-	local arguments = first_line:match("^//%s*args%s*=%s*(.*)")
-
-	-- local cmd = "c\n" .. "gcc " .. filename .. " -o " .. basename .. " && ./" .. basename .. "\n"
-	local cmd = "c\n" .. "gcc " .. filename .. " -o " .. basename .. " && ./" .. basename .. " " .. arguments .. "\n"
-
-	if first_line:match("^//%s*make") then
-		cmd = "c\n" .. "make\n" .. "./" .. basename .. "\n"
+	local bufnr = vim.api.nvim_get_current_buf()
+	local path = vim.api.nvim_buf_get_name(bufnr)
+	if path == "" or (vim.bo.filetype ~= "c" and vim.bo.filetype ~= "cpp") then
+		vim.notify("Alt-C needs a named C/C++ file.", vim.log.levels.WARN)
+		return
 	end
 
-	vim.cmd("Floaterminal")
-	-- vim.cmd("startinsert")
-	vim.api.nvim_feedkeys(cmd, "n", false)
+	local arguments, args_line, use_make
+	for index, line in ipairs(vim.api.nvim_buf_get_lines(bufnr, 0, -1, false)) do
+		local value = line:match("^%s*//%s*args%s*=%s*(.*)")
+		if value ~= nil and not args_line then
+			arguments, args_line = value, index
+		end
+		if line:match("^%s*//%s*make%s*$") then use_make = true end
+	end
+
+	local parser = vim.treesitter.get_parser(bufnr, vim.bo.filetype)
+	local tree = parser:parse()[1]
+	local query = vim.treesitter.query.parse(vim.bo.filetype, [[
+		(function_definition
+		  declarator: (function_declarator
+		    declarator: (identifier) @name
+		    parameters: (parameter_list) @params)
+		  (#eq? @name "main"))
+	]])
+	local needs_args = false
+	for id, node in query:iter_captures(tree:root(), bufnr) do
+		if query.captures[id] == "params" then
+			local params = vim.treesitter.get_node_text(node, bufnr)
+				:gsub("/%*.-%*/", ""):gsub("//[^\n]*", ""):gsub("%s", "")
+			needs_args = params ~= "()" and params ~= "(void)"
+		end
+	end
+	if needs_args and (not arguments or arguments:match("^%s*$")) then
+		if not args_line then
+			vim.api.nvim_buf_set_lines(bufnr, 0, 0, false, { "// args = " })
+			args_line = 1
+		end
+		local line = vim.api.nvim_buf_get_lines(bufnr, args_line - 1, args_line, false)[1]
+		vim.api.nvim_win_set_cursor(0, { args_line, #line })
+		vim.notify("Fill in // args = with command-line arguments, then press Alt-C again.")
+		return
+	end
+
+	vim.cmd("write")
+	local binary = vim.fn.fnamemodify(path, ":r")
+	local compiler = vim.bo.filetype == "cpp" and "g++" or "gcc"
+	local build = use_make and "make"
+		or (compiler .. " " .. vim.fn.shellescape(path) .. " -o " .. vim.fn.shellescape(binary))
+	local command = "cd " .. vim.fn.shellescape(vim.fn.fnamemodify(path, ":h"))
+		.. " && " .. build .. " && " .. vim.fn.shellescape(binary) .. " " .. (arguments or "")
+	if vim.api.nvim_win_is_valid(state.floating.win) then
+		vim.api.nvim_set_current_win(state.floating.win)
+	else
+		toggle_terminal()
+	end
+	vim.fn.chansend(vim.bo.channel, command .. "\n")
 end
 
-vim.api.nvim_set_keymap("n", "<M-c>", ":wa<CR>", {
-	noremap = true,
-	silent = true,
-	callback = compile_c,
-	desc = "Compile current C file in floating terminal",
+vim.keymap.set("n", "<M-c>", compile_c, {
+	desc = "Compile and run current C/C++ file in floating terminal",
 })
 
 local function run_python()

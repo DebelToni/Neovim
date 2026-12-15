@@ -9,3 +9,8 @@ Omitted: AI/Copilot/Pi integration, graphics, Markdown/LaTeX rendering, browser 
 `lazy-lock.json` records the selected plugins from the current local dependency snapshot. The image pins this entire repository's commit. `zshrc` carries the portable shell behavior and an ASCII Powerlevel10k prompt. `tmux.conf` preserves the main prefix, pane, copy, popup and split behavior without host-specific paths or plugin bootstrapping.
 
 Container dotfiles load this read-only profile. On an image upgrade, managed dotfiles are refreshed and any replaced custom content is retained under `~/.school-config-backups/`; other home files remain untouched.
+
+The working-tree profile also includes the [C/C++ debugger](../nvim/README.md#cc-debugger).
+It is verified in the local `school-shell:debug-c` overlay, not the published
+`v2.1.0` image. The school-shell repository's `Dockerfile.debug` builds that
+candidate without modifying an installed school workspace.

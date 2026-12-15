@@ -48,6 +48,17 @@ vim.o.tabstop = tabs     -- A TAB character looks like tabs spaces
 vim.o.softtabstop = tabs -- Number of spaces inserted instead of a TAB character
 vim.o.shiftwidth = tabs  -- Number of spaces inserted when indenting
 
+vim.api.nvim_create_autocmd("FileType", {
+	group = vim.api.nvim_create_augroup("c-family-indent", { clear = true }),
+	pattern = { "c", "cpp", "objc", "objcpp", "cuda" },
+	callback = function()
+		vim.opt_local.tabstop = 2
+		vim.opt_local.softtabstop = 2
+		vim.opt_local.shiftwidth = 2
+		vim.opt_local.expandtab = true
+	end,
+})
+
 
 
 

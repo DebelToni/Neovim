@@ -39,6 +39,10 @@
     "branch": "main",
     "commit": "10fc361835c856ba4233ef5ea135b919bf3dce97"
   },
+  "nvim-dap": {
+    "branch": "master",
+    "commit": "cfa2d58f4537aca6ca83e2de1a0d9f1491121264"
+  },
   "nvim-lspconfig": {
     "branch": "master",
     "commit": "046b1a797af1effe8e0474b9af9657a3761ec58a"

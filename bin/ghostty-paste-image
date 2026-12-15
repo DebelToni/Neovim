@@ -1,0 +1,73 @@
+#!/bin/zsh
+set -euo pipefail
+
+if [[ ${1:-} != --upload ]]; then
+  exec /usr/bin/osascript - "${0:A}" <<'APPLESCRIPT'
+on run argv
+  set helper to item 1 of argv
+  if application id "com.mitchellh.ghostty" is not running then return
+  set imagePath to ""
+  try
+    tell application id "com.mitchellh.ghostty"
+      if not frontmost then return
+      set w to front window
+      if w is missing value then return
+      set wid to id of w
+      set t to selected tab of w
+      set tid to id of t
+      set sid to id of focused terminal of t
+    end tell
+    set imagePath to do shell script (quoted form of helper & " --upload")
+    tell application id "com.mitchellh.ghostty"
+      if not frontmost then error "Ghostty lost focus."
+      set w to front window
+      if id of w is not wid then error "The Ghostty window changed."
+      set t to selected tab of w
+      if id of t is not tid or id of focused terminal of t is not sid then error "The Ghostty terminal changed."
+      -- Explicit IDs keep the paste from being retargeted. No newline or key event.
+      input text (" " & imagePath & " ") to terminal id sid of tab id tid of window id wid
+    end tell
+  on error errorMessage
+    if imagePath is not "" then set errorMessage to errorMessage & " Saved as " & imagePath
+    display notification errorMessage with title "Paste image to Pi"
+    error errorMessage
+  end try
+end run
+APPLESCRIPT
+fi
+
+umask 077
+image=$(/usr/bin/mktemp "${TMPDIR:-/tmp}/ghostty-image.XXXXXXXX")
+trap 'rm -f -- "$image"' EXIT
+if ! /usr/bin/osascript -l JavaScript - "$image" <<'JXA'
+ObjC.import('AppKit')
+function run([output]) {
+  const board = $.NSPasteboard.generalPasteboard
+  // Prefer the original bytes. macOS also uses TIFF for clipboard images.
+  for (const type of ['public.png', 'public.jpeg', 'public.heic', 'public.heif', 'org.webmproject.webp', 'com.compuserve.gif', 'public.tiff']) {
+    let data = board.dataForType(type)
+    if (!data.length) continue
+    if (type === 'public.tiff') {
+      data = $.NSBitmapImageRep.imageRepWithData(data).representationUsingTypeProperties(4, $.NSDictionary.dictionary)
+    }
+    if (!data.length || !data.writeToFileAtomically(output, true)) throw new Error('Could not read clipboard image')
+    return
+  }
+  throw new Error('No image on the clipboard')
+}
+JXA
+then
+  print -u2 'No supported image on the Mac clipboard.'
+  exit 1
+fi
+
+# Same raw-body, loopback upload as Pi Chat. No new listener or credentials.
+reply=$(/usr/bin/ssh -T -o BatchMode=yes -o ConnectTimeout=5 -o ServerAliveInterval=5 -o ServerAliveCountMax=2 dgx \
+  '/usr/bin/curl -fsS --max-time 20 -H "X-X-Upload: 1" -H "Content-Type: application/octet-stream" --data-binary @- http://127.0.0.1:8765/x/api/images' \
+  < "$image") || { print -u2 'Could not upload the clipboard image to DGX.'; exit 1; }
+ref=$(printf '%s' "$reply" | /usr/bin/plutil -extract path raw -) || exit 1
+if [[ ! $ref =~ '^~/images/[0-9a-f]{16}\.(jpg|png)$' ]]; then
+  print -u2 'DGX did not return a short ~/images path.'
+  exit 1
+fi
+printf '%s\n' "$ref"

@@ -12,6 +12,12 @@ alt - 0x32 : /opt/homebrew/bin/skhd -k "cmd + shift - 0x1E"
 # Import the current clipboard image into Photos. Near macOS screenshots (cmd+shift+3/4/5); ctrl = clipboard-oriented.
 ctrl + cmd + shift - 6 : /opt/homebrew/bin/clipboard-to-photos
 
+# Upload the Mac clipboard image to DGX and paste its path in Ghostty only.
+ctrl + cmd + shift - v [
+    "Ghostty" : "$HOME/my-vim-env/bin/ghostty-paste-image"
+    * ~
+]
+
 # Acer RG271 external monitor brightness over DDC/CI via m1ddc.
 f1              : /Users/antonhristov/.config/scripts/acer-brightness down
 f2              : /Users/antonhristov/.config/scripts/acer-brightness up

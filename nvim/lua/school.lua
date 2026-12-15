@@ -5,7 +5,7 @@ function M.lazy_opts()
 	for _, name in ipairs({
 		"catppuccin", "telescope", "mini", "oil", "gitsigns", "which-key",
 		"lua-line", "indent-blankline", "neoscroll", "visimatch", "noice-line",
-		"nvim-lspconfig", "osc52", "vim-tmux-navigator", "surround",
+		"nvim-lspconfig", "osc52", "vim-tmux-navigator", "surround", "dap",
 	}) do
 		spec[#spec + 1] = require("plugins." .. name)
 	end
@@ -37,16 +37,6 @@ function M.setup()
 	-- These daily-profile actions need tools deliberately omitted at school.
 	vim.keymap.del("n", "<M-m>")
 	vim.keymap.del("n", "<M-p>")
-	vim.keymap.set("n", "<M-c>", function()
-		vim.cmd("write")
-		local path = vim.api.nvim_buf_get_name(0)
-		local compiler = vim.bo.filetype == "cpp" and "g++" or "gcc"
-		local binary = vim.fn.fnamemodify(path, ":r")
-		local command = compiler .. " " .. vim.fn.shellescape(path)
-			.. " -o " .. vim.fn.shellescape(binary) .. " && " .. vim.fn.shellescape(binary)
-		vim.cmd("Floaterminal")
-		vim.fn.chansend(vim.bo.channel, command .. "\n")
-	end, { desc = "Compile and run current C/C++ file" })
 end
 
 return M

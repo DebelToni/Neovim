@@ -30,9 +30,10 @@ if [[ -f "$ZSH/oh-my-zsh.sh" ]]; then
   fi
 fi
 
-HISTSIZE=1000000         # Number of commands in memory per session
-SAVEHIST=1000000         # Number of commands to save to file
-HISTFILE=~/.zsh_history  # File where history is saved
+# Zsh requires finite limits; keep up to a billion history entries.
+HISTSIZE=1000000000
+SAVEHIST=1000000000
+HISTFILE=~/.zsh_history
 
 
 plugins=(git zsh-autosuggestions zsh-syntax-highlighting fzf-tab)
@@ -98,7 +99,8 @@ if [[ "$OSTYPE" == "darwin"* ]]; then
 elif [[ "$OSTYPE" == linux* ]]; then
   command -v zoxide >/dev/null 2>&1 && eval "$(zoxide init --cmd cd zsh)"
   command -v batcat >/dev/null 2>&1 && alias bat="batcat"
-  alias smi='spark-smi -l'
+  alias smi='sparkfetch'
+  alias sparksmi='spark-smi -l'
 fi
 
 # 6) Aliases & functions
