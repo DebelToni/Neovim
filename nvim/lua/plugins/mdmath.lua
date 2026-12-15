@@ -3,10 +3,10 @@ return {
     dependencies = {
         'nvim-treesitter/nvim-treesitter',
     },
-    opts = {...}
-
-    -- The build is already done by default in lazy.nvim, so you don't need
-    -- the next line, but you can use the command `:MdMath build` to rebuild
-    -- if the build fails for some reason.
-    -- build = ':MdMath build'
+    build = 'npm ci --prefix mdmath-js --ignore-scripts --no-audit --no-fund',
+    -- Keep prompt source visible. MdMath overlays use local PNG paths that
+    -- an SSH client's terminal cannot read.
+    opts = {
+        filetypes = (vim.env.PI_PROMPT_EDITOR == '1' or vim.env.SSH_CONNECTION) and {} or { 'markdown' },
+    },
 }
